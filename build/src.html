@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SkyScan 하늘 스캔 일사 진단</title>
+<meta name="claude:search" content="폰 카메라와 방향 센서로 주변을 한 바퀴 훑어 장애물 수평선을 만들고, 태양 궤적과 겹쳐 연간 직달 일사 손실률과 천공률(SVF)을 계산하는 웹 도구. 카메라 화면 위에 하지·춘추분·동지 태양 궤적이 겹쳐 보이고, 결과는 원통·원형 태양궤적도, 날짜·시각별 가림 여부, 월별·시각별 그늘표, 지점 비교로 나온다. 어안 사진 태양궤적도 분석, 일조 장애 진단, horizon profile 도구와 비슷하다.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.min.css">
+<style>
+/* VOICE: 현장 계측 도구. 담백하고 수치가 먼저
+   IDEA: 측량 야장과 태양궤적도. 실제 하늘 위에 궤적을 겹쳐 그린다
+   PICTURE: 카메라(또는 가상 장면) 위 태양 궤적 오버레이, 결과는 원통 투영 태양궤적도
+   COLOUR and TYPE: 흰 바탕, 검은 선, 청록 #0b6e5c, 태양은 주황, 장애물은 먹색 / Pretendard
+   LAYOUT: 상단 탭, 한 열, 큰 화면 영역 아래 조작부 */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1413);--ink:light-dark(#111,#e9eeec);--mut:light-dark(#5b6461,#9aa6a2);--line:light-dark(#111,#cfd8d5);--soft:light-dark(#f1f5f4,#1a2220);--tl:#0b6e5c;--tl2:light-dark(#0b6e5c,#3fb59c);--sun:#e07b00;--obs:light-dark(#2a2f2e,#cfd6d3)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;overflow-x:clip}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px max(3vw,12px);border-bottom:2px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+h1{font-size:22px;margin:0;line-height:1.1;letter-spacing:-.01em}h1 small{font-size:13px;color:var(--mut);font-weight:500;margin-left:6px}
+nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+nav button{border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 14px;font:600 15px Pretendard,sans-serif;border-radius:0;min-height:40px;cursor:pointer}
+nav button[aria-selected=true]{background:var(--tl);color:#fff;border-color:var(--tl)}
+main{max-width:1100px;margin:0 auto;padding:14px max(3vw,12px) 60px}
+[hidden]{display:none!important}
+h2{font-size:20px;margin:22px 0 8px;line-height:1.2}h3{font-size:16px;margin:16px 0 6px}
+p{margin:6px 0}.mut{color:var(--mut);font-size:14px}
+.view{position:relative;width:100%;height:min(72vh,640px);background:#0b1110;border:2px solid var(--line);overflow:hidden;touch-action:none;user-select:none}
+.view video,.view canvas{position:absolute;inset:0;width:100%;height:100%}
+.view video{object-fit:cover}
+.hud{position:absolute;left:8px;top:8px;right:8px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none}
+.hud span{background:rgba(0,0,0,.62);color:#fff;font-size:13px;padding:3px 8px;font-variant-numeric:tabular-nums}
+.msg{position:absolute;inset:auto 10px 10px 10px;background:rgba(0,0,0,.72);color:#fff;font-size:14px;padding:8px 10px;pointer-events:none}
+.msg:empty{display:none}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+button.b,label.b{border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:600 15px Pretendard,sans-serif;padding:10px 14px;min-height:44px;cursor:pointer;border-radius:0}
+button.b.pri,label.b.pri{background:var(--tl);border-color:var(--tl);color:#fff}
+button.b.big{font-size:17px;padding:12px 22px}
+button.b.on{background:#b3261e;border-color:#b3261e;color:#fff}
+button.b:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+label{font-size:14px;color:var(--mut);display:flex;flex-direction:column;gap:3px}
+input,select,textarea{font:16px Pretendard,sans-serif;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:8px;border-radius:0;min-height:44px}
+input[type=number]{width:100px}input[type=range]{min-height:30px;padding:0;border:0;accent-color:var(--tl)}
+textarea{width:100%;min-height:90px;font-size:13px;font-family:ui-monospace,Menlo,monospace}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+details{border:1.5px solid var(--line);padding:6px 12px;margin:10px 0}summary{cursor:pointer;font-weight:600;min-height:32px;padding-top:4px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border:2px solid var(--line);margin:12px 0}
+.kpi{padding:10px 14px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.kpi b{display:block;font-size:clamp(26px,5vw,36px);line-height:1.1;font-variant-numeric:tabular-nums;color:var(--tl2)}
+.kpi span{font-size:13px;color:var(--mut)}
+.fig{position:relative;height:clamp(340px,60vw,460px);border:2px solid var(--line);background:var(--bg)}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig.edit{outline:3px solid var(--sun);touch-action:none}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{border:1px solid var(--line);padding:4px 7px;text-align:right;white-space:nowrap}th{background:var(--soft);font-weight:600}
+td.l,th.l{text-align:left}
+.hm td{padding:0;width:30px;height:24px;text-align:center;font-size:11px}
+.bars{display:grid;gap:3px;margin-top:6px}
+.bar{display:grid;grid-template-columns:36px 1fr 120px;gap:8px;align-items:center;font-size:13px}
+.bar .t{position:relative;height:16px;background:var(--soft);border:1px solid var(--line)}
+.bar .t i{position:absolute;left:0;top:0;bottom:0;background:var(--tl)}
+.bar .t u{position:absolute;left:0;top:0;bottom:0;background:light-dark(#c9d3d0,#3a4643)}
+.bar em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.note{border-left:4px solid var(--tl);padding:6px 12px;background:var(--soft);font-size:14px;margin:10px 0}
+.warn{border-left-color:#b3261e}
+.pts{display:grid;gap:6px}.pt{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border:1.5px solid var(--line);padding:6px 10px}
+.pt .sw{width:18px;height:18px;border:1.5px solid var(--line)}
+.pt b{flex:1}
+.ok{color:var(--tl2);font-weight:700}.bad{color:#c62828;font-weight:700}
+@media(max-width:600px){h1 small{display:none}nav{margin-left:0;width:100%}nav button{flex:1;padding:8px 4px}.view{height:min(68vh,560px)}.bar{grid-template-columns:30px 1fr 96px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<header><h1>SkyScan<small>하늘 스캔 일사 진단</small></h1>
+<nav role="tablist"><button data-tab="scan" aria-selected="true">스캔</button><button data-tab="res">결과</button><button data-tab="cmp">비교</button><button data-tab="ver">검증</button></nav></header>
+<main>
+<section id="tab-scan">
+ <div class="view" id="view"><video id="vid" playsinline muted hidden></video><canvas id="cv"></canvas><canvas id="ov"></canvas>
+  <div class="hud" id="hud"></div><div class="msg" id="msg">아래에서 모드를 고르세요. 실측은 「카메라 스캔」, 연습·발표 대비는 「가상 장면」.</div></div>
+ <div class="row">
+  <button class="b pri" id="bLive">카메라 스캔</button>
+  <button class="b" id="bSim">가상 장면</button>
+  <label class="b" style="flex-direction:row;align-items:center;color:var(--ink);font-weight:600;font-size:15px;cursor:pointer">사진 불러오기<input type="file" id="fPhoto" accept="image/*" capture="environment" hidden></label>
+  <button class="b big" id="bScan" disabled>스캔 시작</button>
+  <button class="b" id="bReset">수평선 지우기</button>
+ </div>
+ <div class="row" id="simCtl" hidden>
+  <label>가상 방위 <input type="range" id="simH" min="0" max="359" value="180"></label>
+  <label>가상 기울기 <input type="range" id="simP" min="-10" max="70" value="15"></label>
+  <label>나침반 오차 흉내(°) <input type="number" id="simErr" step="1" value="0"></label>
+  <button class="b" id="bAuto">자동 한 바퀴</button>
+  <span class="mut">화면을 끌어도 방향이 바뀝니다. 장면은 가상(예시) 건물입니다.</span>
+ </div>
+ <div class="row" id="phCtl" hidden>
+  <label>사진 중심 방위(진북 기준 °) <input type="number" id="phH" value="180" step="1"></label>
+  <label>위로 기울기(°) <input type="number" id="phP" value="10" step="1"></label>
+  <label>좌우 기울기(°) <input type="number" id="phR" value="0" step="1"></label>
+  <button class="b pri" id="bPhAdd">이 사진을 수평선에 반영</button>
+ </div>
+ <div class="row">
+  <button class="b" id="bSunCal">태양에 맞춰 보정</button>
+  <label>화면 중앙의 실제 방위(°) <input type="number" id="knownAz" step="1" placeholder="예: 180"></label>
+  <button class="b" id="bKnown">이 방위로 보정</button>
+  <span class="mut" id="calInfo"></span>
+ </div>
+ <details><summary>설정 (위치, 편각, 화각, 하늘 인식 기준)</summary>
+  <div class="grid">
+   <label>지점 이름 <input id="cName"></label>
+   <label>위도 <input type="number" id="cLat" step="0.0001"></label>
+   <label>경도 <input type="number" id="cLon" step="0.0001"></label>
+   <label>표준시(UTC+) <input type="number" id="cTz" step="0.5"></label>
+   <label>자기편각(°, 서쪽 −) <input type="number" id="cDecl" step="0.1"></label>
+   <label>방위 보정값(°) <input type="number" id="cCal" step="0.5"></label>
+   <label>카메라 화각, 긴 변(°) <input type="number" id="cFov" step="1"></label>
+   <label>청색 기준(B−R) <input type="range" id="cBlue" min="0" max="60"></label>
+   <label>밝기 하한 <input type="range" id="cMinV" min="30" max="200"></label>
+   <label>흰 하늘 밝기 <input type="range" id="cBright" min="120" max="255"></label>
+   <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="cMask" style="min-height:0;width:20px;height:20px"> 하늘 인식 영역 표시</label>
+  </div>
+  <div class="row"><button class="b" id="bGeo">현재 위치 사용</button><span class="mut">편각 기본값 −9.0°는 WMM2025로 계산한 중앙대 서울캠퍼스 값(2026년 말)입니다.</span></div>
+ </details>
+ <p class="mut">카메라 영상은 이 기기 안에서만 처리하고 저장하거나 전송하지 않습니다. 저장되는 것은 방위별 장애물 고도각 360개뿐입니다.</p>
+</section>
+
+<section id="tab-res" hidden>
+ <div class="row"><label style="flex:1">지점 이름 <input id="rName"></label><button class="b pri" id="bSave">지점으로 저장</button></div>
+ <div class="row">
+  <label>계산 면 <select id="surf"><option value="h">수평면 (옥상·지붕)</option><option value="vs">수직면 (방위 지정, 창·벽)</option><option value="c">경사면 직접 입력</option></select></label>
+  <label>경사(°) <input type="number" id="tilt" step="1"></label>
+  <label>면 방위(°, 남=180) <input type="number" id="sazi" step="1"></label>
+ </div>
+ <div class="kpis" id="kpis"></div>
+ <h2 id="sumT">태양궤적도와 장애물</h2>
+ <p class="mut">가로축 방위(북 0°, 동 90°, 남 180°, 서 270°), 세로축 고도각. 주황선은 매달 21일의 태양 궤적, 회색 면이 스캔한 장애물입니다. 빗금은 아직 스캔하지 않은 방위.</p>
+ <div class="row"><label>차트 <select id="chartT"><option value="cyl">펼친 궤적도 (방위×고도)</option><option value="polar">원형 궤적도 (위에서 본 하늘)</option></select></label></div>
+ <div class="fig" id="figR"><svg id="svgR"></svg></div>
+ <div class="row"><label>날짜 <input type="date" id="tDate"></label><label style="flex:1;min-width:180px">시각 <input type="range" id="tMin" min="300" max="1200" step="5"></label><button class="b" id="bPlay">하루 재생</button><button class="b" id="bNow">지금</button></div>
+ <p id="tInfo" class="note"></p>
+ <div class="row"><button class="b" id="bEdit">손으로 고치기</button><button class="b" id="bUndo">되돌리기</button><button class="b" id="bFill">빈 방위 0°로 채우기</button><span class="mut" id="editInfo"></span></div>
+ <h2>월별·시각별 그늘표</h2>
+ <p class="mut">태양이 떠 있는 시간 중 장애물에 가려지는 날의 비율(%). 시각은 표준시 기준 해당 시간대의 중간(예: 12시 칸은 11:30).</p>
+ <div class="scroll" id="hm"></div>
+ <h2>월별 직달 일사 (계산 면 기준)</h2>
+ <p class="mut">회색 막대는 장애물이 없을 때, 청록 막대는 이 지점에서 받는 양. 단위 kWh/m².</p>
+ <div class="bars" id="bars"></div>
+ <h2>방위 구간별 평균 장애물 고도각</h2>
+ <p class="mut">8방위 45° 구간 평균(빈 방위는 보간값). 도시 형태 지표로 PINN 입력에 쓰는 값입니다.</p>
+ <div class="scroll"><table id="sec"></table></div>
+ <h2>저장·불러오기</h2>
+ <div class="row"><button class="b" id="bDl">JSON 내려받기</button><button class="b" id="bCopy">JSON 복사</button><button class="b" id="bCsv">CSV 내려받기 (PINN 입력용)</button><label class="b" style="flex-direction:row;color:var(--ink);font-weight:600;font-size:15px;cursor:pointer">JSON 파일 열기<input type="file" id="fJson" accept=".json,application/json" hidden></label><button class="b" id="bEx">예시 수평선(가상) 불러오기</button></div>
+ <details><summary>JSON 붙여넣기</summary><textarea id="tJson" placeholder='{"app":"SkyScan",...}'></textarea><div class="row"><button class="b" id="bPaste">붙여넣은 JSON 불러오기</button></div></details>
+ <div class="note" id="dataNote"></div>
+</section>
+
+<section id="tab-cmp" hidden>
+ <h2>지점 비교</h2>
+ <p class="mut">「결과」에서 저장한 지점들입니다. 체크한 지점을 같은 계산 면 기준으로 비교합니다. 저장 위치는 이 브라우저뿐이므로 중요한 스캔은 JSON으로도 남겨 두세요.</p>
+ <div class="pts" id="pts"></div>
+ <div class="fig" id="figC" style="margin-top:12px"><svg id="svgC"></svg></div>
+ <div class="scroll" style="margin-top:12px"><table id="cmpT"></table></div>
+</section>
+
+<section id="tab-ver" hidden>
+ <h2>1. 태양 위치: 앱(NOAA 식) vs NREL SPA</h2>
+ <p class="mut">기준값은 pvlib의 NREL SPA(오차 ±0.0003° 수준)로 미리 계산해 넣은 값입니다. 위치: 위도 37.5045, 경도 126.9570, 해발 0 m, 대기굴절 포함.</p>
+ <div class="scroll"><table id="vSpa"></table></div>
+ <p class="mut" id="vSpaSum"></p>
+ <h2>2. 일출·남중·일몰: 천문연(KASI) 값과 대조</h2>
+ <p class="mut">날짜를 고르면 앱 계산값이 나옵니다. 천문연 「일출몰시각계산」 값을 옆 칸에 넣으면 차이를 보여 줍니다. 일출·일몰은 태양 윗가장자리가 지평선에 닿는 시각(중심 고도 −0.833°) 기준입니다.</p>
+ <div class="row"><label>날짜 <input type="date" id="vDate"></label></div>
+ <div class="scroll"><table id="vKasi"></table></div>
+ <h2>3. 하늘 인식 → 수평선 재구성 (가상 장면)</h2>
+ <p class="mut">가상 장면은 정답 수평선을 알고 있으므로, 「가상 장면」에서 한 바퀴 스캔한 뒤 여기서 재구성 오차를 볼 수 있습니다.</p>
+ <div class="row"><button class="b" id="bSimTest">재구성 오차 계산</button></div>
+ <div id="vSim" class="mut"></div>
+ <h2>4. Ladybug 결과와 대조</h2>
+ <p class="mut">같은 지점을 Ladybug(Grasshopper)로 계산한 직달 일사 손실률을 넣으면, 현재 수평선·계산 면 기준 앱 값과 차이를 보여 줍니다. 같은 EPW, 같은 면 조건으로 맞춰야 비교가 됩니다.</p>
+ <div class="row"><label>Ladybug 손실률(%) <input type="number" id="lbVal" step="0.1"></label><label style="flex:1">조건 메모 <input id="lbNote" placeholder="예: 310관 옥상, 반경 150 m 모델, 수평면"></label></div>
+ <p id="lbOut" class="mut"></p>
+ <h2>5. 계산 방법</h2>
+ <div class="note">손실률 = Σ(가려진 시간의 DNI·cosθ) / Σ(모든 시간의 DNI·cosθ). 8,760시간 각각 시간 중간 시각의 태양 위치를 구하고, 그 방위의 장애물 고도각보다 태양 고도가 낮으면 가려진 것으로 봅니다.<br>SVF(수평면, 등방성) = 1 − (1/360) Σ sin²(장애물 고도각), 1° 간격.<br>수평면 확산 일사 추정 = DHI × SVF (등방성 천공 가정, 장애물 반사 무시).</div>
+</section>
+</main>
+
+<script>
+{
+const DNI=[__DNI__];
+const DHI=[__DHI__];
+const SPA=__REF__;
+const D2R=Math.PI/180,R2D=180/Math.PI,$=id=>document.getElementById(id);
+const store={get(k,d){try{const v=localStorage.getItem('skyscan.'+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem('skyscan.'+k,JSON.stringify(v))}catch(e){}}};
+const cfg=Object.assign({name:'중앙대 서울캠퍼스',lat:37.5045,lon:126.9570,tz:9,decl:-9.0,cal:0,fov:66,blue:18,minV:80,bright:190,mask:true,surf:'h',tilt:0,sazi:180},store.get('cfg',{}));
+const saveCfg=()=>store.set('cfg',cfg);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm=a=>((a%360)+360)%360;
+const dAng=a=>{a=norm(a);return a>180?a-360:a};
+
+/* ---------- 태양 위치: NOAA Solar Calculator 식 ---------- */
+function sunPos(ms,lat,lon){
+ const jd=ms/86400000+2440587.5,T=(jd-2451545)/36525;
+ const L0=norm(280.46646+T*(36000.76983+T*0.0003032));
+ const M=357.52911+T*(35999.05029-0.0001537*T);
+ const e=0.016708634-T*(0.000042037+0.0000001267*T);
+ const C=Math.sin(M*D2R)*(1.914602-T*(0.004817+0.000014*T))+Math.sin(2*M*D2R)*(0.019993-0.000101*T)+Math.sin(3*M*D2R)*0.000289;
+ const om=125.04-1934.136*T;
+ const lam=L0+C-0.00569-0.00478*Math.sin(om*D2R);
+ const eps0=23+(26+(21.448-T*(46.815+T*(0.00059-T*0.001813)))/60)/60;
+ const eps=eps0+0.00256*Math.cos(om*D2R);
+ const dec=Math.asin(Math.sin(eps*D2R)*Math.sin(lam*D2R));
+ const y=Math.tan(eps*D2R/2)**2;
+ const eot=4*R2D*(y*Math.sin(2*L0*D2R)-2*e*Math.sin(M*D2R)+4*e*y*Math.sin(M*D2R)*Math.cos(2*L0*D2R)-0.5*y*y*Math.sin(4*L0*D2R)-1.25*e*e*Math.sin(2*M*D2R));
+ const utcMin=((ms/60000)%1440+1440)%1440;
+ const tst=norm((utcMin+eot+4*lon)/4)*4;
+ const ha=(tst/4-180)*D2R,la=lat*D2R;
+ const cz=Math.sin(la)*Math.sin(dec)+Math.cos(la)*Math.cos(dec)*Math.cos(ha);
+ const el=90-Math.acos(Math.max(-1,Math.min(1,cz)))*R2D;
+ let r=0;
+ if(el>85)r=0;else if(el>5){const t=Math.tan(el*D2R);r=58.1/t-0.07/(t*t*t)+0.000086/(t**5)}
+ else if(el>-0.575)r=1735+el*(-518.2+el*(103.4+el*(-12.79+el*0.711)));else r=-20.772/Math.tan(el*D2R);
+ const az=norm(Math.atan2(Math.sin(ha),Math.cos(ha)*Math.sin(la)-Math.tan(dec)*Math.cos(la))*R2D+180);
+ return {alt:el+r/3600,geo:el,az,dec:dec*R2D,eot};
+}
+const lt2ms=(y,mo,d,h,mi)=>Date.UTC(y,mo-1,d,0,0)+((h*60+mi)-cfg.tz*60)*60000;
+
+/* 연간 8760시간 태양 위치 (EPW: h시 값 = (h-1)~h시 구간 → 중간 시각) */
+let YEAR=null;
+function yearSun(){
+ const key=cfg.lat+','+cfg.lon+','+cfg.tz;if(YEAR&&YEAR.key===key)return YEAR;
+ const az=new Float32Array(8760),al=new Float32Array(8760);
+ for(let i=0;i<8760;i++){const d=Math.floor(i/24),h=i%24;const s=sunPos(Date.UTC(2026,0,1+d)+((h+0.5)*60-cfg.tz*60)*60000,cfg.lat,cfg.lon);az[i]=s.az;al[i]=s.alt}
+ YEAR={key,az,al};return YEAR;
+}
+const PATHD=[[6,21],[5,21],[4,21],[3,21],[2,21],[1,21],[12,21]];
+let PATHS=null;
+function sunPaths(){
+ const key=cfg.lat+','+cfg.lon+','+cfg.tz;if(PATHS&&PATHS.key===key)return PATHS;
+ const lines=PATHD.map(([m,d])=>{const p=[];for(let t=240;t<=1200;t+=6){const s=sunPos(lt2ms(2026,m,d,0,t),cfg.lat,cfg.lon);if(s.alt>-1)p.push([s.az,s.alt])}return{m,d,p}});
+ const hours=[];for(let h=5;h<=20;h++){const p=[];for(const[m,d]of PATHD){const s=sunPos(lt2ms(2026,m,d,h,0),cfg.lat,cfg.lon);p.push(s.alt>0?[s.az,s.alt]:null)}hours.push({h,p})}
+ PATHS={key,lines,hours};return PATHS;
+}
+
+/* ---------- 수평선(horizon profile) 상태 ---------- */
+const HZ={s:Array.from({length:360},()=>[]),v:new Array(360).fill(null),lb:new Array(360).fill(false)};
+let undo=[];
+function binSet(i,val,lb){
+ const s=HZ.s[i];s.push({val,lb});if(s.length>11)s.shift();
+ const ok=s.filter(o=>!o.lb).map(o=>o.val).sort((a,b)=>a-b);
+ if(ok.length){HZ.v[i]=ok[ok.length>>1];HZ.lb[i]=false}else{HZ.v[i]=Math.max(...s.map(o=>o.val));HZ.lb[i]=true}
+}
+function hzReset(){for(let i=0;i<360;i++){HZ.s[i]=[];HZ.v[i]=null;HZ.lb[i]=false}}
+function hzLoad(arr){hzReset();arr.forEach((v,i)=>{if(v!=null){HZ.v[i]=+v;HZ.s[i]=[{val:+v,lb:false}]}})}
+const coverage=()=>HZ.v.filter(v=>v!=null).length/360;
+function filled(v=HZ.v){
+ const out=new Float64Array(360),known=[];for(let i=0;i<360;i++)if(v[i]!=null)known.push(i);
+ if(!known.length)return out;
+ for(let i=0;i<360;i++){
+  if(v[i]!=null){out[i]=v[i];continue}
+  let a=-1,b=-1;for(let k=1;k<180;k++){if(a<0&&v[norm(i-k)]!=null)a=k;if(b<0&&v[norm(i+k)]!=null)b=k;if(a>0&&b>0)break}
+  out[i]=(a>0&&b>0&&a+b<=21)?(v[norm(i-a)]*b+v[norm(i+b)]*a)/(a+b):0;
+ }
+ return out;
+}
+
+/* ---------- 분석 ---------- */
+function surfN(){
+ let t=0,a=180;if(cfg.surf==='vs'){t=90;a=cfg.sazi}else if(cfg.surf==='c'){t=cfg.tilt;a=cfg.sazi}
+ return[Math.sin(t*D2R)*Math.sin(a*D2R),Math.sin(t*D2R)*Math.cos(a*D2R),Math.cos(t*D2R)];
+}
+function analyze(vals){
+ const h=filled(vals),Y=yearSun(),n=surfN();
+ let tot=0,got=0,up=0,blk=0,dif=0,difH=0;const mon=Array.from({length:12},()=>({tot:0,got:0}));
+ const grid=Array.from({length:12},()=>Array.from({length:24},()=>({u:0,b:0})));
+ let svfS=0;for(let i=0;i<360;i++)svfS+=Math.sin(h[i]*D2R)**2;const svf=1-svfS/360;
+ for(let i=0;i<8760;i++){
+  const al=Y.al[i];const d=Math.floor(i/24),mo=new Date(Date.UTC(2026,0,1+d)).getUTCMonth();
+  difH+=DHI[i];
+  if(al<=0)continue;const az=Y.az[i];
+  const bl=al<h[Math.floor(az)%360];
+  up++;if(bl)blk++;const g=grid[mo][i%24];g.u++;if(bl)g.b++;
+  const c=Math.cos(al*D2R),ci=c*Math.sin(az*D2R)*n[0]+c*Math.cos(az*D2R)*n[1]+Math.sin(al*D2R)*n[2];
+  if(ci<=0)continue;const E=DNI[i]*ci;tot+=E;mon[mo].tot+=E;if(!bl){got+=E;mon[mo].got+=E}
+ }
+ return{tot,got,loss:tot?1-got/tot:0,up,blk,svf,grid,mon,difH,dif:difH*svf,h};
+}
+
+/* ---------- 카메라 모델: 화면 픽셀 ↔ 방위·고도 ---------- */
+function rotM(a,b,g){
+ a*=D2R;b*=D2R;g*=D2R;const cA=Math.cos(a),sA=Math.sin(a),cB=Math.cos(b),sB=Math.sin(b),cG=Math.cos(g),sG=Math.sin(g);
+ return[cA*cG-sA*sB*sG,-cB*sA,cG*sA*sB+cA*sG, cG*sA+cA*sB*sG,cA*cB,sA*sG-cA*cG*sB, -cB*sG,sB,cB*cG];
+}
+function s2w(px,py,V){
+ const sx=px-V.cx,sy=V.cy-py,a=V.ang*D2R;
+ const dx=sx*Math.cos(a)-sy*Math.sin(a),dy=sx*Math.sin(a)+sy*Math.cos(a),dz=-V.fd,R=V.R;
+ const wx=R[0]*dx+R[1]*dy+R[2]*dz,wy=R[3]*dx+R[4]*dy+R[5]*dz,wz=R[6]*dx+R[7]*dy+R[8]*dz;
+ return[norm(Math.atan2(wx,wy)*R2D+V.off),Math.atan2(wz,Math.hypot(wx,wy))*R2D];
+}
+function w2s(az,al,V){
+ const A=(az-V.off)*D2R,c=Math.cos(al*D2R),w0=c*Math.sin(A),w1=c*Math.cos(A),w2=Math.sin(al*D2R),R=V.R;
+ const dx=R[0]*w0+R[3]*w1+R[6]*w2,dy=R[1]*w0+R[4]*w1+R[7]*w2,dz=R[2]*w0+R[5]*w1+R[8]*w2;
+ if(dz>-0.05)return null;const k=V.fd/(-dz),sx=dx*k,sy=dy*k,a=V.ang*D2R;
+ return[V.cx+sx*Math.cos(a)+sy*Math.sin(a),V.cy-(-sx*Math.sin(a)+sy*Math.cos(a))];
+}
+function geom(iw,ih,W,H,cover){
+ const s=cover?Math.max(W/iw,H/ih):Math.min(W/iw,H/ih),dw=iw*s,dh=ih*s,ox=(W-dw)/2,oy=(H-dh)/2;
+ const x0=Math.max(0,ox),y0=Math.max(0,oy),x1=Math.min(W,ox+dw),y1=Math.min(H,oy+dh);
+ return{s,ox,oy,x0,y0,x1,y1,src:[(x0-ox)/s,(y0-oy)/s,(x1-x0)/s,(y1-y0)/s]};
+}
+
+/* ---------- 상태 ---------- */
+const st={mode:'none',scan:false,a:0,b:90,g:0,got:false,abs:false,ch:null,iosOff:null,simH:180,simP:15,simErr:0,img:null,t0:0,tScan:0,lastSeg:0,dirty:true,auto:null};
+const view=$('view'),vid=$('vid'),cv=$('cv'),ov=$('ov'),seg=document.createElement('canvas'),segX=seg.getContext('2d',{willReadFrequently:true}),mk=document.createElement('canvas'),mkX=mk.getContext('2d'),sim=document.createElement('canvas'),simX=sim.getContext('2d');
+let W=0,H=0,dpr=1;
+function resize(){dpr=Math.min(2,window.devicePixelRatio||1);W=view.clientWidth;H=view.clientHeight;for(const c of[cv,ov]){c.width=Math.round(W*dpr);c.height=Math.round(H*dpr)}sim.width=Math.max(60,Math.round(W/4));sim.height=Math.max(60,Math.round(H/4));st.dirty=true}
+const roV=new ResizeObserver(resize);roV.observe(view);
+const msg=t=>{$('msg').textContent=t};
+
+function source(){
+ if(st.mode==='live'&&vid.videoWidth)return{el:vid,iw:vid.videoWidth,ih:vid.videoHeight,cover:true};
+ if(st.mode==='sim')return{el:sim,iw:sim.width,ih:sim.height,cover:true};
+ if(st.mode==='photo'&&st.img)return{el:st.img,iw:st.img.naturalWidth,ih:st.img.naturalHeight,cover:false};
+ return null;
+}
+function getView(truth){
+ const S=source();if(!S)return null;const G=geom(S.iw,S.ih,W,H,S.cover);
+ const fd=Math.max(S.iw,S.ih)/2/Math.tan(cfg.fov/2*D2R)*G.s;
+ let R,off=cfg.cal,ang=0;
+ if(st.mode==='live'){
+  R=rotM(st.a,st.b,st.g);ang=(screen.orientation&&screen.orientation.angle)||window.orientation||0;
+  let o=0;if(st.ch!=null&&st.iosOff!=null)o=st.iosOff;off=o+cfg.decl+cfg.cal;
+ }else if(st.mode==='sim'){
+  R=truth?rotM(360-st.simH,90+st.simP,0):rotM(360-(st.simH+st.simErr),90+st.simP,0);off=truth?0:cfg.cal;
+ }else{R=rotM(360-(+$('phH').value||0),90+(+$('phP').value||0),-(+$('phR').value||0));off=cfg.cal}
+ return{R,off,ang,fd,cx:G.ox+G.s*S.iw/2,cy:G.oy+G.s*S.ih/2,G,S};
+}
+
+/* ---------- 가상 장면 (예시 건물, 정답 수평선을 알고 있음) ---------- */
+function exampleHz(){
+ const h=new Array(360).fill(0);const blk=(a,b,v)=>{for(let i=a;i<b;i++)h[norm(i)]=Math.max(h[norm(i)],v)};
+ blk(-40,25,31);blk(25,48,14);blk(70,96,9);blk(96,128,21);blk(128,150,16);blk(150,186,31);blk(186,198,12);blk(198,232,22);blk(248,268,33);blk(268,300,24);blk(300,320,8);
+ for(let i=0;i<360;i++)h[i]=Math.max(h[i],2.5+1.2*Math.sin(i*0.21));
+ return h.map(v=>Math.round(v*10)/10);
+}
+const EX=exampleHz();
+function renderSim(){
+ const V=getView(true);if(!V)return;const w=sim.width,h=sim.height,img=simX.createImageData(w,h),d=img.data;
+ const now=Date.now(),sp=sunPos(now,cfg.lat,cfg.lon);
+ const sv=[Math.cos(sp.alt*D2R)*Math.sin(sp.az*D2R),Math.cos(sp.alt*D2R)*Math.cos(sp.az*D2R),Math.sin(sp.alt*D2R)];
+ const G=V.G;
+ for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+  const[az,al]=s2w(G.ox+(i+.5)*G.s,G.oy+(j+.5)*G.s,V),o=(j*w+i)*4;
+  const hz=EX[Math.floor(az)%360];let r,g,b;
+  if(al>hz){const t=Math.min(1,al/60);r=150-90*t;g=190-60*t;b=235-15*t;
+   const c=Math.cos(al*D2R);const dot=c*Math.sin(az*D2R)*sv[0]+c*Math.cos(az*D2R)*sv[1]+Math.sin(al*D2R)*sv[2];
+   if(sp.alt>0&&dot>0.9993){r=255;g=250;b=225}else if(sp.alt>0&&dot>0.995){r=Math.min(255,r+70);g=Math.min(255,g+60);b=Math.min(255,b+20)}}
+  else if(al>0){const bi=Math.floor(az/6)%3;const fl=(Math.floor(al*1.4)%2===0&&(Math.floor(az*1.5)%3===0));r=[96,120,82][bi]+(fl?28:0);g=[92,108,86][bi]+(fl?30:0);b=[88,98,92][bi]+(fl?36:0)}
+  else{r=60;g=64;b=58}
+  d[o]=r;d[o+1]=g;d[o+2]=b;d[o+3]=255;
+ }
+ simX.putImageData(img,0,0);
+}
+
+/* ---------- 하늘 인식 + 수평선 누적 ---------- */
+function isSky(r,g,b){const mx=Math.max(r,g,b),mn=Math.min(r,g,b),s=mx?(mx-mn)/mx:0;
+ return(b-r>=cfg.blue&&b>=g-12&&mx>=cfg.minV)||(mx>=cfg.bright&&s<0.2)}
+let lastMask=null;
+function segment(V,commit){
+ const G=V.G,cw=G.x1-G.x0,ch=G.y1-G.y0;if(cw<10||ch<10)return;
+ const w=Math.min(160,Math.round(cw/3)),k=cw/w,h=Math.max(8,Math.round(ch/k));
+ if(seg.width!==w||seg.height!==h){seg.width=w;seg.height=h;mk.width=w;mk.height=h}
+ segX.drawImage(V.S.el,G.src[0],G.src[1],G.src[2],G.src[3],0,0,w,h);
+ const d=segX.getImageData(0,0,w,h).data,m=new Uint8Array(w*h);
+ for(let p=0,q=0;p<w*h;p++,q+=4)m[p]=isSky(d[q],d[q+1],d[q+2])?1:0;
+ const ky=ch/h,bnd=new Int16Array(w).fill(-1);
+ for(let i=0;i<w;i++){let j=0;for(;j<h;j++){if(!m[j*w+i]){let run=1;while(run<3&&j+run<h&&!m[(j+run)*w+i])run++;if(run>=3||j+run>=h)break}}bnd[i]=j}
+ lastMask={m,w,h,bnd,G,ky,k};
+ if(!commit)return;
+ for(let i=0;i<w;i++){
+  const px=G.x0+(i+.5)*k,j=bnd[i];
+  if(j>=h){const[az,al]=s2w(px,G.y1,V);if(al<=1)binSet(Math.floor(az)%360,0,false);continue}
+  const[az,al]=s2w(px,G.y0+j*ky,V);
+  if(j===0){if(al>0)binSet(Math.floor(az)%360,al,true);continue}
+  binSet(Math.floor(az)%360,Math.max(0,al),false);
+ }
+}
+
+/* ---------- 오버레이 ---------- */
+const DIRS=['북','북동','동','남동','남','남서','서','북서'];
+function poly(x,pts,V){x.beginPath();let pen=false,lp=null;for(const p of pts){if(!p){pen=false;continue}const q=w2s(p[0],p[1],V);if(!q||(lp&&Math.hypot(q[0]-lp[0],q[1]-lp[1])>W)){pen=false;lp=q;continue}if(pen)x.lineTo(q[0],q[1]);else{x.moveTo(q[0],q[1]);pen=true}lp=q}x.stroke()}
+function drawOverlay(V){
+ const x=ov.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,W,H);
+ if(st.mode==='sim'||st.mode==='photo'){const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle='#0b1110';c.fillRect(0,0,W,H);c.imageSmoothingEnabled=true;const G=V.G;c.drawImage(V.S.el,G.src[0],G.src[1],G.src[2],G.src[3],G.x0,G.y0,G.x1-G.x0,G.y1-G.y0)}
+ if(cfg.mask&&lastMask){const L=lastMask,img=mkX.createImageData(L.w,L.h),d=img.data;for(let p=0;p<L.w*L.h;p++){if(L.m[p]){d[p*4]=20;d[p*4+1]=200;d[p*4+2]=170;d[p*4+3]=70}}
+  for(let i=0;i<L.w;i++){const j=L.bnd[i];if(j<L.h){const p=(j*L.w+i)*4;d[p]=255;d[p+1]=60;d[p+2]=40;d[p+3]=230}}
+  mkX.putImageData(img,0,0);x.imageSmoothingEnabled=false;x.drawImage(mk,L.G.x0,L.G.y0,L.G.x1-L.G.x0,L.G.y1-L.G.y0)}
+ x.lineWidth=1.2;x.strokeStyle='rgba(255,255,255,.7)';x.setLineDash([6,5]);
+ const hl=[];for(let a=0;a<=360;a+=2)hl.push([a,0]);poly(x,hl,V);x.setLineDash([]);
+ x.font='600 13px Pretendard,sans-serif';x.textAlign='center';
+ for(let a=0;a<360;a+=15){const q=w2s(a,0,V);if(!q)continue;const big=a%45===0;x.fillStyle='#fff';x.fillRect(q[0]-1,q[1]-(big?9:5),2,big?18:10);if(big){x.fillStyle='rgba(0,0,0,.6)';x.fillRect(q[0]-22,q[1]+12,44,18);x.fillStyle='#fff';x.fillText(DIRS[a/45]+' '+a+'°',q[0],q[1]+26)}}
+ const P=sunPaths();
+ for(const L of P.lines){const key=L.m===6||L.m===12||L.m===3;if(!key)continue;x.strokeStyle='#ffb547';x.lineWidth=2.2;poly(x,L.p,V);
+  const q=w2s(...L.p[L.p.length>>1],V);if(q){x.fillStyle='#ffb547';x.fillText(L.m===6?'하지':L.m===12?'동지':'춘추분',q[0],q[1]-8)}}
+ for(const hr of P.hours)for(const i of[0,3,6]){const p=hr.p[i];if(!p)continue;const q=w2s(p[0],p[1],V);if(!q)continue;x.fillStyle='#ffb547';x.beginPath();x.arc(q[0],q[1],3.5,0,7);x.fill();if(i===0||i===6){x.fillStyle='#fff';x.fillText(hr.h+'시',q[0],q[1]+(i===0?-8:16))}}
+ const today=[],nd=new Date(Date.now()+cfg.tz*3600000);for(let t=240;t<=1200;t+=6){const s=sunPos(lt2ms(nd.getUTCFullYear(),nd.getUTCMonth()+1,nd.getUTCDate(),0,t),cfg.lat,cfg.lon);if(s.alt>-1)today.push([s.az,s.alt])}
+ x.strokeStyle='rgba(255,220,120,.9)';x.setLineDash([3,4]);x.lineWidth=1.5;poly(x,today,V);x.setLineDash([]);
+ const sp=sunPos(Date.now(),cfg.lat,cfg.lon),sq=w2s(sp.az,sp.alt,V);if(sq){x.strokeStyle='#fff';x.lineWidth=2.5;x.beginPath();x.arc(sq[0],sq[1],13,0,7);x.stroke();x.fillStyle='#fff';x.fillText('지금 태양',sq[0],sq[1]-19)}
+ x.lineWidth=3;x.strokeStyle='#19c3a0';let run=[];
+ const flush=()=>{if(run.length)poly(x,run,V);run=[]};
+ for(let i=0;i<=360;i++){const k=i%360,v=HZ.v[k];if(v==null||HZ.lb[k]){flush();continue}run.push([i+.5>360?i-359.5:i+.5,v])}flush();
+ x.strokeStyle='#ff5a4a';for(let i=0;i<360;i++)if(HZ.lb[i])poly(x,[[i,HZ.v[i]],[i+1,HZ.v[i]]],V);
+ x.strokeStyle='rgba(255,255,255,.9)';x.lineWidth=1.5;x.beginPath();x.moveTo(W/2-12,H/2);x.lineTo(W/2+12,H/2);x.moveTo(W/2,H/2-12);x.lineTo(W/2,H/2+12);x.stroke();
+ const[caz,cal]=s2w(W/2,H/2,V);
+ const sc=st.scan?((Date.now()-st.t0)/1000):st.tScan;
+ $('hud').innerHTML=`<span>중앙 방위 ${caz.toFixed(0)}° · 고도 ${cal.toFixed(0)}°</span><span>태양 ${sp.az.toFixed(1)}° / ${sp.alt.toFixed(1)}°</span><span>스캔 ${(coverage()*100).toFixed(0)}%${sc?` · ${sc.toFixed(0)}초`:''}</span>`;
+}
+
+function tick(t){
+ requestAnimationFrame(tick);if(st.mode==='none'||!W)return;
+ if(st.auto){st.simH=norm(st.auto.h0+(t-st.auto.t)/1000*24);$('simH').value=Math.round(st.simH);st.dirty=true;if(t-st.auto.t>15200){st.auto=null;if(st.scan)toggleScan()}}
+ if(st.mode==='sim'&&st.dirty){renderSim();st.dirty=false}
+ const V=getView(false);if(!V)return;
+ if(t-st.lastSeg>(st.scan?90:250)){st.lastSeg=t;try{segment(V,st.scan&&st.mode!=='photo')}catch(e){console.error(e)}}
+ drawOverlay(V);
+}
+requestAnimationFrame(tick);
+
+/* ---------- 모드 시작 ---------- */
+function onOri(e){if(e.alpha==null)return;st.a=e.alpha;st.b=e.beta;st.g=e.gamma;st.got=true;if(e.type==='deviceorientationabsolute'||e.absolute)st.abs=true;
+ if(typeof e.webkitCompassHeading==='number'&&e.webkitCompassHeading>=0){st.ch=e.webkitCompassHeading;
+  if(Math.abs(e.beta)>40&&Math.abs(e.beta)<140){const R=rotM(e.alpha,e.beta,e.gamma),raw=norm(Math.atan2(-R[2],-R[5])*R2D),tgt=dAng(st.ch-raw);
+   st.iosOff=st.iosOff==null?tgt:norm(st.iosOff+dAng(tgt-st.iosOff)*0.05)}}}
+async function startLive(){
+ stopAll();msg('권한을 요청하는 중…');
+ try{if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){const r=await DeviceOrientationEvent.requestPermission();if(r!=='granted')throw new Error('방향 센서 권한이 거부되었습니다.')}}catch(e){msg('방향 센서를 쓸 수 없습니다: '+e.message);return}
+ if('ondeviceorientationabsolute' in window)window.addEventListener('deviceorientationabsolute',onOri);else window.addEventListener('deviceorientation',onOri);
+ try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:960}},audio:false});vid.srcObject=s;vid.hidden=false;await vid.play()}
+ catch(e){msg('카메라를 열 수 없습니다 ('+(e.name||e.message)+'). Claude 아티팩트 화면에서는 카메라·센서가 막혀 있으니, 배포된 웹 링크에서 열거나 「가상 장면」「사진 불러오기」를 쓰세요.');vid.hidden=true;return}
+ const c=cv.getContext('2d');c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cv.width,cv.height);
+ st.mode='live';$('bScan').disabled=false;
+ setTimeout(()=>{if(!st.got)msg('방향 센서 값이 들어오지 않습니다. 이 기기·브라우저는 센서를 지원하지 않을 수 있습니다.');else if(!st.abs&&st.ch==null)msg('나침반 기준이 없는 센서입니다. 「태양에 맞춰 보정」이나 알려진 방위로 한 번 보정하세요.');else msg('폰을 세우고 천천히 한 바퀴 돌며 「스캔 시작」. 지붕선이 화면 위쪽에 걸리면 폰을 더 들어 주세요.')},1500);
+}
+function stopAll(){st.scan=false;st.auto=null;$('bScan').textContent='스캔 시작';$('bScan').classList.remove('on');
+ if(vid.srcObject){vid.srcObject.getTracks().forEach(t=>t.stop());vid.srcObject=null}vid.hidden=true;
+ window.removeEventListener('deviceorientationabsolute',onOri);window.removeEventListener('deviceorientation',onOri);
+ $('simCtl').hidden=true;$('phCtl').hidden=true;lastMask=null}
+function startSim(){stopAll();st.mode='sim';st.dirty=true;$('simCtl').hidden=false;$('bScan').disabled=false;msg('가상 장면입니다(예시 건물). 화면을 끌거나 「자동 한 바퀴」로 스캔해 보세요.')}
+$('bLive').onclick=startLive;$('bSim').onclick=startSim;
+$('fPhoto').onchange=e=>{const f=e.target.files[0];if(!f)return;const img=new Image();img.onload=()=>{stopAll();st.img=img;st.mode='photo';$('phCtl').hidden=false;$('bScan').disabled=true;msg('사진의 중심 방위와 기울기를 넣으면 태양 궤적이 사진 위에 겹쳐집니다. 맞으면 「반영」.')};img.src=URL.createObjectURL(f);e.target.value=''};
+$('bPhAdd').onclick=()=>{const V=getView(false);if(!V)return;segment(V,true);msg('사진을 반영했습니다. 스캔 '+(coverage()*100).toFixed(0)+'%')};
+function toggleScan(){st.scan=!st.scan;const b=$('bScan');b.textContent=st.scan?'스캔 정지':'스캔 시작';b.classList.toggle('on',st.scan);
+ if(st.scan){st.t0=Date.now();undo.push(HZ.v.slice())}else{st.tScan=(Date.now()-st.t0)/1000;msg(`스캔 ${st.tScan.toFixed(0)}초, 방위 ${(coverage()*100).toFixed(0)}% 채움. 「결과」 탭에서 확인하세요.`);renderRes()}}
+$('bScan').onclick=toggleScan;
+$('bReset').onclick=()=>{undo.push(HZ.v.slice());hzReset();st.tScan=0;renderRes()};
+$('bAuto').onclick=()=>{if(st.mode!=='sim')return;if(!st.scan)toggleScan();st.auto={t:performance.now(),h0:st.simH}};
+let drag=null;
+view.addEventListener('pointerdown',e=>{if(st.mode!=='sim')return;drag={x:e.clientX,y:e.clientY,h:st.simH,p:st.simP};view.setPointerCapture(e.pointerId)});
+view.addEventListener('pointermove',e=>{if(!drag)return;const f=cfg.fov/Math.max(W,H);st.simH=norm(drag.h-(e.clientX-drag.x)*f);st.simP=Math.max(-10,Math.min(70,drag.p+(e.clientY-drag.y)*f));$('simH').value=Math.round(st.simH);$('simP').value=Math.round(st.simP);st.dirty=true});
+view.addEventListener('pointerup',()=>{drag=null});
+$('simH').oninput=e=>{st.simH=+e.target.value;st.dirty=true};$('simP').oninput=e=>{st.simP=+e.target.value;st.dirty=true};$('simErr').oninput=e=>{st.simErr=+e.target.value||0};
+
+/* ---------- 보정 ---------- */
+function calTo(target){const V=getView(false);if(!V){msg('먼저 모드를 시작하세요.');return}const[caz]=s2w(W/2,H/2,V);const d=dAng(target-caz);cfg.cal=Math.round((cfg.cal+d)*10)/10;saveCfg();syncCfg();msg(`방위 보정 ${d>=0?'+':''}${d.toFixed(1)}° 적용 (누적 ${cfg.cal}°).`)}
+$('bSunCal').onclick=()=>{const sp=sunPos(Date.now(),cfg.lat,cfg.lon);if(sp.alt<0){msg('지금은 해가 지평선 아래입니다.');return}msg('');calTo(sp.az);$('calInfo').textContent=`화면 중앙(+)에 해를 맞춘 상태에서 눌러야 합니다. 태양 방위 ${sp.az.toFixed(1)}°.`};
+$('bKnown').onclick=()=>{const v=parseFloat($('knownAz').value);if(isNaN(v)){msg('방위 값을 넣어 주세요.');return}calTo(v)};
+
+/* ---------- 설정 동기화 ---------- */
+const CF=[['cName','name',0],['cLat','lat',1],['cLon','lon',1],['cTz','tz',1],['cDecl','decl',1],['cCal','cal',1],['cFov','fov',1],['cBlue','blue',1],['cMinV','minV',1],['cBright','bright',1]];
+function syncCfg(){for(const[id,k]of CF)$(id).value=cfg[k];$('cMask').checked=cfg.mask;$('rName').value=cfg.name;$('surf').value=cfg.surf;$('tilt').value=cfg.tilt;$('sazi').value=cfg.sazi;$('calInfo').textContent=`현재 보정 ${cfg.cal}° · 편각 ${cfg.decl}°`}
+for(const[id,k,num]of CF)$(id).addEventListener('change',e=>{cfg[k]=num?(parseFloat(e.target.value)||0):e.target.value;if(k==='fov')cfg.fov=Math.min(120,Math.max(20,cfg.fov));saveCfg();syncCfg();st.dirty=true;renderRes()});
+$('cMask').onchange=e=>{cfg.mask=e.target.checked;saveCfg()};
+$('rName').onchange=e=>{cfg.name=e.target.value;saveCfg();syncCfg()};
+for(const id of['surf','tilt','sazi'])$(id).onchange=e=>{cfg[id]=id==='surf'?e.target.value:(parseFloat(e.target.value)||0);saveCfg();renderRes();renderCmp()};
+$('bGeo').onclick=()=>{if(!navigator.geolocation){msg('위치 기능이 없습니다.');return}navigator.geolocation.getCurrentPosition(p=>{cfg.lat=+p.coords.latitude.toFixed(4);cfg.lon=+p.coords.longitude.toFixed(4);saveCfg();syncCfg();renderRes()},e=>msg('위치를 가져오지 못했습니다: '+e.message+' 위도·경도를 직접 넣어 주세요.'))};
+
+/* ---------- 결과 차트 ---------- */
+const COLS=['#0b6e5c','#e07b00','#6a4fb3','#b3261e','#2f6db3'];
+let MK=null;
+function markSvg(svg,P2){if(svg.id!=='svgR'||!MK||MK.alt<=0)return'';const[x,y]=P2(MK.az,MK.alt);
+ return MK.blk?`<circle cx="${x}" cy="${y}" r="8" fill="var(--bg)" stroke="#e07b00" stroke-width="3"/><path d="M${x-5},${y-5}L${x+5},${y+5}M${x+5},${y-5}L${x-5},${y+5}" stroke="#b3261e" stroke-width="2.5"/>`:`<circle cx="${x}" cy="${y}" r="9" fill="#ffb547" stroke="#e07b00" stroke-width="3"/>`}
+function polarChart(svg,profiles){
+ const Wd=svg.clientWidth,Hd=svg.clientHeight;if(!Wd)return;
+ const cx=Wd/2,cy=Hd/2,Rr=Math.min(Wd,Hd)/2-24;
+ const P2=(az,al)=>{const r=Rr*(90-Math.max(0,al))/90,a=az*D2R;return[cx+r*Math.sin(a),cy-r*Math.cos(a)]};
+ const pt=(az,al)=>P2(az,al).map(v=>v.toFixed(1)).join(',');
+ let s=`<g fill="none" stroke="currentColor" stroke-opacity=".15">`;
+ for(let v=0;v<90;v+=15)s+=`<circle cx="${cx}" cy="${cy}" r="${(Rr*(90-v)/90).toFixed(1)}"/>`;
+ for(let a=0;a<360;a+=30){const p=P2(a,0);s+=`<line x1="${cx}" y1="${cy}" x2="${p[0].toFixed(1)}" y2="${p[1].toFixed(1)}"/>`}
+ s+=`</g><g font-size="12" fill="currentColor" fill-opacity=".75" text-anchor="middle">`;
+ for(let a=0;a<360;a+=45){const r=Rr+13;s+=`<text x="${(cx+r*Math.sin(a*D2R)).toFixed(1)}" y="${(cy-r*Math.cos(a*D2R)+4).toFixed(1)}">${DIRS[a/45]}</text>`}
+ for(const v of[30,60])s+=`<text x="${cx+4}" y="${(cy-Rr*(90-v)/90-3).toFixed(1)}" text-anchor="start" font-size="11">${v}°</text>`;
+ s+=`</g>`;
+ const P=sunPaths();
+ s+=`<g fill="none" stroke="#e07b00">`;
+ for(const l of P.lines){const k=l.m===6||l.m===12||l.m===3;s+=`<polyline stroke-width="${k?2:1}" stroke-opacity="${k?1:.5}" points="${l.p.filter(p=>p[1]>=0).map(p=>pt(p[0],p[1])).join(' ')}"/>`}
+ for(const h of P.hours){const pts=h.p.filter(Boolean);if(pts.length>1)s+=`<polyline stroke-width="1" stroke-opacity=".45" stroke-dasharray="3 3" points="${pts.map(p=>pt(p[0],p[1])).join(' ')}"/>`}
+ s+=`</g><g font-size="11" fill="#e07b00" text-anchor="middle">`;
+ for(const h of P.hours){const p=h.p[0];if(p&&h.h%2===0){const q=P2(p[0],p[1]);s+=`<text x="${q[0].toFixed(1)}" y="${(q[1]-6).toFixed(1)}">${h.h}시</text>`}}
+ s+=`</g>`;
+ profiles.forEach(pr=>{const v=pr.v;
+  if(pr.fill){const pts=[];for(let i=0;i<360;i++){const h=v[i]==null?0:v[i];pts.push(pt(i,h),pt(i+1,h))}
+   s+=`<path d="M${cx+Rr},${cy}A${Rr},${Rr} 0 1,0 ${cx-Rr},${cy}A${Rr},${Rr} 0 1,0 ${cx+Rr},${cy}Z M${pts.join('L')}Z" fill="var(--obs)" fill-opacity=".72" fill-rule="evenodd"/>`;
+   let u='';for(let i=0;i<360;i++)if(v[i]==null){const a=P2(i,0),b=P2(i+1,0);u+=`M${a[0].toFixed(1)},${a[1].toFixed(1)}L${b[0].toFixed(1)},${b[1].toFixed(1)}`}
+   if(u)s+=`<path d="${u}" stroke="currentColor" stroke-opacity=".35" stroke-width="10" fill="none"/>`}
+  let line='',pen=false;for(let i=0;i<360;i++){const y=v[i];if(y==null){pen=false;continue}line+=(pen?'L':'M')+pt(i,y)+'L'+pt(i+1,y);pen=true}
+  s+=`<path d="${line}" fill="none" stroke="${pr.c}" stroke-width="2" ${pr.dash?'stroke-dasharray="5 3"':''}/>`;
+ });
+ s+=`<circle cx="${cx}" cy="${cy}" r="${Rr}" fill="none" stroke="var(--line)" stroke-width="1.5"/>`+markSvg(svg,P2);
+ svg.innerHTML=s;svg._m={polar:true,cx,cy,Rr};
+}
+function sunChart(svg,profiles,edit){
+ if(cfg.chart==='polar')return polarChart(svg,profiles);
+ const Wd=svg.clientWidth,Hd=svg.clientHeight;if(!Wd)return;const nar=Wd<520;
+ const L=nar?30:40,R=10,T=14,B=nar?40:44,pw=Wd-L-R,ph=Hd-T-B,X=a=>L+a/360*pw,Y=v=>T+ph-v/90*ph;
+ let s=`<defs><pattern id="hat${svg.id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="currentColor" stroke-opacity=".25" stroke-width="2"/></pattern></defs><g fill="none" stroke="currentColor" stroke-opacity=".14">`;
+ for(let v=0;v<=90;v+=15)s+=`<line x1="${L}" x2="${L+pw}" y1="${Y(v)}" y2="${Y(v)}"/>`;
+ for(let a=0;a<=360;a+=(nar?45:30))s+=`<line x1="${X(a)}" x2="${X(a)}" y1="${T}" y2="${T+ph}"/>`;
+ s+=`</g><g font-size="12" fill="currentColor" fill-opacity=".7">`;
+ for(let v=0;v<=90;v+=(nar?30:15))s+=`<text x="${L-5}" y="${Y(v)+4}" text-anchor="end">${v}°</text>`;
+ for(let a=0;a<=360;a+=(nar?45:30))s+=`<text x="${X(a)}" y="${T+ph+16}" text-anchor="middle">${a%45===0?DIRS[(a/45)%8]:a+'°'}</text>`;
+ s+=`<text x="${L+pw/2}" y="${Hd-6}" text-anchor="middle">방위각</text></g>`;
+ const P=sunPaths();
+ s+=`<g fill="none" stroke="#e07b00">`;
+ for(const l of P.lines){const k=l.m===6||l.m===12||l.m===3;s+=`<polyline stroke-width="${k?2:1}" stroke-opacity="${k?1:.5}" points="${l.p.filter(p=>p[1]>=0).map(p=>X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1)).join(' ')}"/>`}
+ for(const h of P.hours){const pts=h.p.filter(Boolean);if(pts.length>1)s+=`<polyline stroke-width="1" stroke-opacity=".45" stroke-dasharray="3 3" points="${pts.map(p=>X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1)).join(' ')}"/>`}
+ s+=`</g><g font-size="11" fill="#e07b00" text-anchor="middle">`;
+ for(const h of P.hours){const p=h.p[0];if(p&&(!nar||h.h%2===0))s+=`<text x="${X(p[0])}" y="${Y(p[1])-6}">${h.h}시</text>`}
+ const lab=(m,t)=>{const l=P.lines.find(o=>o.m===m);const p=l.p.reduce((a,b)=>b[1]>a[1]?b:a);return`<text x="${X(p[0])}" y="${Y(p[1])-6}" font-weight="700">${t}</text>`};
+ s+=lab(6,'하지')+lab(3,'춘추분')+lab(12,'동지')+`</g>`;
+ profiles.forEach((pr,pi)=>{
+  const v=pr.v;let d='';for(let i=0;i<360;i++){const y=v[i]==null?null:v[i];if(y==null)continue;d+=`M${X(i).toFixed(1)},${Y(0)}L${X(i).toFixed(1)},${Y(y).toFixed(1)}L${X(i+1).toFixed(1)},${Y(y).toFixed(1)}L${X(i+1).toFixed(1)},${Y(0)}Z`}
+  if(pr.fill)s+=`<path d="${d}" fill="var(--obs)" fill-opacity=".72"/>`;
+  let line='',pen=false;for(let i=0;i<360;i++){const y=v[i];if(y==null){pen=false;continue}line+=(pen?'L':'M')+X(i).toFixed(1)+','+Y(y).toFixed(1)+'L'+X(i+1).toFixed(1)+','+Y(y).toFixed(1);pen=true}
+  s+=`<path d="${line}" fill="none" stroke="${pr.c}" stroke-width="2" ${pr.dash?'stroke-dasharray="5 3"':''}/>`;
+  if(pr.fill){let u='';for(let i=0;i<360;i++)if(v[i]==null)u+=`M${X(i)},${Y(0)}h${(pw/360+.3).toFixed(2)}V${T}h${-(pw/360+.3).toFixed(2)}Z`;s+=`<path d="${u}" fill="url(#hat${svg.id})" style="color:var(--ink)"/>`;
+   for(let i=0;i<360;i++)if(pr.lb&&pr.lb[i])s+=`<line x1="${X(i)}" x2="${X(i+1)}" y1="${Y(v[i])}" y2="${Y(v[i])}" stroke="#c62828" stroke-width="3"/>`}
+ });
+ s+=`<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="var(--line)" stroke-width="1.5"/>`+markSvg(svg,(a,v)=>[X(a),Y(v)]);
+ svg.innerHTML=s;svg._m={L,T,pw,ph};
+}
+
+/* ---------- 결과 렌더 ---------- */
+let RES=null;
+function renderRes(){
+ const A=analyze(HZ.v);RES=A;const cov=coverage();
+ const sn=cfg.surf==='h'?'수평면':cfg.surf==='vs'?`수직면 ${cfg.sazi}°`:`경사 ${cfg.tilt}° · ${cfg.sazi}°`;
+ $('kpis').innerHTML=[
+  [(A.loss*100).toFixed(1)+'%',`연간 직달 일사 손실 (${sn})`],
+  [(A.got/1000).toFixed(0),`받는 직달 일사 kWh/m²·년 (장애물 없으면 ${(A.tot/1000).toFixed(0)})`],
+  [A.svf.toFixed(3),'천공률 SVF (수평면)'],
+  [(A.blk/Math.max(1,A.up)*100).toFixed(1)+'%',`태양이 떠 있는 ${A.up.toLocaleString()}시간 중 가려진 비율`],
+  [(cov*100).toFixed(0)+'%','스캔한 방위 비율'+(cov<0.95?' (빈 곳은 20° 이내면 보간, 그 밖은 0°로 계산)':'')]
+ ].map(k=>`<div class="kpi"><b>${k[0]}</b><span>${esc(k[1])}</span></div>`).join('');
+ if(cfg.surf==='h')$('kpis').innerHTML+=`<div class="kpi"><b>${((A.got+A.dif)/1000).toFixed(0)}</b><span>수평면 총일사 추정 kWh/m²·년 (직달 + 확산×SVF, 장애물 없으면 ${((A.tot+A.difH)/1000).toFixed(0)})</span></div>`;
+ drawR();
+ const SN=['북','북동','동','남동','남','남서','서','북서'],secV=SN.map((_,k)=>{let t=0;for(let i=-22;i<23;i++)t+=A.h[norm(k*45+i)];return t/45});
+ $('sec').innerHTML=`<tr>${SN.map(n=>`<th>${n}</th>`).join('')}</tr><tr>${secV.map(v=>`<td>${v.toFixed(1)}°</td>`).join('')}</tr>`;
+ if(typeof renderLb==='function')renderLb();
+ const hrs=[];for(let h=4;h<=19;h++)if(A.grid.some(r=>r[h].u))hrs.push(h);
+ $('hm').innerHTML=`<table class="hm"><tr><th>월</th>${hrs.map(h=>`<th>${h+1}시</th>`).join('')}</tr>${A.grid.map((r,m)=>`<tr><th>${m+1}월</th>${hrs.map(h=>{const c=r[h];if(!c.u)return'<td style="background:var(--soft)"></td>';const f=c.b/c.u,bg=`color-mix(in srgb,#1f2a28 ${Math.round(f*85)}%,#ffe9b8)`;return`<td style="background:${bg};color:${f>0.5?'#fff':'#222'}" title="${m+1}월 ${h}:30 · ${Math.round(f*100)}%">${f>0?Math.round(f*100):''}</td>`}).join('')}</tr>`).join('')}</table>`;
+ const mx=Math.max(1,...A.mon.map(o=>o.tot));
+ $('bars').innerHTML=A.mon.map((o,i)=>`<div class="bar"><span>${i+1}월</span><div class="t"><u style="width:${o.tot/mx*100}%"></u><i style="width:${o.got/mx*100}%"></i></div><em>${(o.got/1000).toFixed(1)} / ${(o.tot/1000).toFixed(1)}</em></div>`).join('');
+ $('dataNote').innerHTML=`기상자료: 서울(47108) TRY, 기상청 2005–2014년 관측 기반, 한국패시브건축협회(PHIKO) 작성, Climate.OneBuilding.org 배포 EPW. 연간 DNI ${(DNI.reduce((a,b)=>a+b,0)/1000).toFixed(0)} kWh/m², DHI ${(DHI.reduce((a,b)=>a+b,0)/1000).toFixed(0)} kWh/m². 태양 위치: NOAA 식, 위도 ${cfg.lat}, 경도 ${cfg.lon}, UTC+${cfg.tz}.`;
+}
+let editOn=false,eDrag=false;
+$('bEdit').onclick=()=>{editOn=!editOn;$('bEdit').classList.toggle('on',editOn);$('bEdit').textContent=editOn?'고치기 끝':'손으로 고치기';$('figR').classList.toggle('edit',editOn);$('editInfo').textContent=editOn?'차트를 끌면 그 방위의 장애물 높이가 손가락 위치로 바뀝니다 (±2°).':''};
+function editAt(e){const svg=$('svgR'),m=svg._m;if(!m)return;const r=svg.getBoundingClientRect();let az,al;
+ if(m.polar){const dx=e.clientX-r.left-m.cx,dy=e.clientY-r.top-m.cy;az=norm(Math.atan2(dx,-dy)*R2D);al=Math.max(0,Math.min(90,90-Math.hypot(dx,dy)/m.Rr*90))}
+ else{az=(e.clientX-r.left-m.L)/m.pw*360;al=Math.max(0,Math.min(90,(m.T+m.ph-(e.clientY-r.top))/m.ph*90))}
+ for(let i=Math.floor(az)-2;i<=Math.floor(az)+2;i++){const k=norm(i);HZ.v[k]=Math.round(al*10)/10;HZ.lb[k]=false;HZ.s[k]=[{val:HZ.v[k],lb:false}]}renderRes()}
+$('svgR').addEventListener('pointerdown',e=>{if(!editOn)return;undo.push(HZ.v.slice());eDrag=true;$('svgR').setPointerCapture(e.pointerId);editAt(e)});
+$('svgR').addEventListener('pointermove',e=>{if(editOn&&eDrag)editAt(e)});
+$('svgR').addEventListener('pointerup',()=>{eDrag=false});
+$('bUndo').onclick=()=>{const u=undo.pop();if(u){hzLoad(u);renderRes()}};
+$('bFill').onclick=()=>{undo.push(HZ.v.slice());for(let i=0;i<360;i++)if(HZ.v[i]==null){HZ.v[i]=0;HZ.s[i]=[{val:0,lb:false}]}renderRes()};
+const roR=new ResizeObserver(()=>{if(!$('tab-res').hidden)drawR()});roR.observe($('figR'));
+/* 날짜·시각 슬라이더 */
+function drawR(){
+ const dv=$('tDate').value,tm=+$('tMin').value;
+ if(dv){const[y,mo,d]=dv.split('-').map(Number);const s=sunPos(lt2ms(y,mo,d,0,tm),cfg.lat,cfg.lon),h=filled(),hz=h[Math.floor(s.az)%360];
+  MK={az:s.az,alt:s.alt,blk:s.alt>0&&s.alt<hz};
+  let up=0,lit=0;for(let t=0;t<1440;t+=2){const q=sunPos(lt2ms(y,mo,d,0,t+1),cfg.lat,cfg.lon);if(q.alt>0){up+=2;if(q.alt>=h[Math.floor(q.az)%360])lit+=2}}
+  const hh=`${String(Math.floor(tm/60)).padStart(2,'0')}:${String(tm%60).padStart(2,'0')}`,fm=m=>`${Math.floor(m/60)}시간 ${m%60}분`;
+  $('tInfo').textContent=`${mo}월 ${d}일 ${hh} · 태양 고도 ${s.alt.toFixed(1)}°, 방위 ${s.az.toFixed(1)}° · `+(s.alt<=0?'해가 지평선 아래':`이 방위 장애물 ${hz.toFixed(1)}° → ${MK.blk?'가려짐':'직사광 받음'}`)+` · 이날 해 떠 있는 ${fm(up)} 중 직사광 ${fm(lit)}`;
+ }else MK=null;
+ sunChart($('svgR'),[{v:HZ.v,c:'var(--ink)',fill:true,lb:HZ.lb}],editOn);
+}
+function setNow(){const n=new Date(Date.now()+cfg.tz*3600000);$('tDate').value=n.toISOString().slice(0,10);$('tMin').value=Math.min(1200,Math.max(300,Math.round((n.getUTCHours()*60+n.getUTCMinutes())/5)*5))}
+setNow();
+$('tDate').onchange=drawR;$('tMin').oninput=drawR;$('bNow').onclick=()=>{setNow();drawR()};
+let play=null;$('bPlay').onclick=()=>{if(play){clearInterval(play);play=null;$('bPlay').textContent='하루 재생';return}$('bPlay').textContent='멈춤';
+ play=setInterval(()=>{let t=+$('tMin').value+10;if(t>1200)t=300;$('tMin').value=t;drawR()},90)};
+$('chartT').value=cfg.chart||'cyl';$('chartT').onchange=e=>{cfg.chart=e.target.value;saveCfg();drawR();if(!$('tab-cmp').hidden)renderCmp()};
+
+/* ---------- 저장·불러오기 ---------- */
+const toJSON=()=>({app:'SkyScan',v:1,name:cfg.name,lat:cfg.lat,lon:cfg.lon,tz:cfg.tz,decl:cfg.decl,cal:cfg.cal,fov:cfg.fov,saved:new Date().toISOString(),scanSec:Math.round(st.tScan)||null,horizon:HZ.v.map(v=>v==null?null:Math.round(v*10)/10)});
+function fromJSON(o){if(!o||o.app!=='SkyScan'||!Array.isArray(o.horizon)||o.horizon.length!==360)throw new Error('SkyScan JSON이 아닙니다.');
+ undo.push(HZ.v.slice());hzLoad(o.horizon.map(v=>v==null?null:Math.max(0,Math.min(90,+v))));if(o.name)cfg.name=String(o.name).slice(0,60);if(isFinite(o.lat))cfg.lat=+o.lat;if(isFinite(o.lon))cfg.lon=+o.lon;saveCfg();syncCfg();renderRes()}
+let DLS=null;try{if(window.claude&&typeof window.claude.use==='function')window.claude.use('downloads').then(d=>{DLS=d},()=>{})}catch(e){}
+async function saveFile(name,text,mime,btn){
+ const lab=btn.textContent,done=t=>{btn.textContent=t;setTimeout(()=>btn.textContent=lab,2200)};
+ if(DLS){try{await DLS.save({filename:name,data:text});done('저장됨');return}catch(e){if(e&&e.code==='declined'){done('취소됨');return}}}
+ if(window.claude){$('tJson').value=text;document.querySelector('#tab-res details').open=true;done('아래 칸에서 복사하세요');return}
+ try{const b=new Blob([text],{type:mime}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();a.remove();done('저장됨')}catch(e){$('tJson').value=text;done('아래 칸에서 복사하세요')}
+}
+const fname=ext=>`skyscan_${cfg.name.replace(/[^\w가-힣-]+/g,'_')}.${ext}`;
+$('bDl').onclick=()=>saveFile(fname('json'),JSON.stringify(toJSON()),'application/json',$('bDl'));
+function toCSV(){const A=RES||analyze(HZ.v),h=A.h;
+ return[`# SkyScan horizon profile`,`# name,${cfg.name.replace(/[,\n]/g,' ')}`,`# lat,${cfg.lat}`,`# lon,${cfg.lon}`,`# svf_horizontal,${A.svf.toFixed(4)}`,`# direct_loss_pct,${(A.loss*100).toFixed(2)}`,`# coverage_pct,${(coverage()*100).toFixed(1)}`,`# saved,${new Date().toISOString()}`,
+  'az_deg,horizon_alt_deg,scanned',...Array.from({length:360},(_,i)=>`${i+0.5},${h[i].toFixed(1)},${HZ.v[i]==null?0:1}`)].join('\n')+'\n'}
+$('bCsv').onclick=()=>saveFile(fname('csv'),toCSV(),'text/csv',$('bCsv'));
+$('bCopy').onclick=async()=>{const t=JSON.stringify(toJSON());$('tJson').value=t;try{await navigator.clipboard.writeText(t);$('bCopy').textContent='복사됨'}catch(e){$('bCopy').textContent='아래 칸에서 복사하세요';document.querySelector('#tab-res details').open=true}setTimeout(()=>$('bCopy').textContent='JSON 복사',2000)};
+$('fJson').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{fromJSON(JSON.parse(t))}catch(er){$('tJson').value='불러오기 실패: '+er.message}});e.target.value=''};
+$('bPaste').onclick=()=>{try{fromJSON(JSON.parse($('tJson').value))}catch(er){$('tJson').value='불러오기 실패: '+er.message}};
+$('bEx').onclick=()=>{undo.push(HZ.v.slice());hzLoad(EX);cfg.name='예시(가상) 지점';saveCfg();syncCfg();renderRes()};
+
+/* ---------- 지점 비교 ---------- */
+let PTS=store.get('points',[]);
+$('bSave').onclick=()=>{const o=toJSON();o.id=Date.now();o.on=true;PTS.push(o);store.set('points',PTS);$('bSave').textContent='저장됨 ('+PTS.length+'개)';setTimeout(()=>$('bSave').textContent='지점으로 저장',1800);renderCmp()};
+function renderCmp(){
+ const on=PTS.filter(p=>p.on);
+ $('pts').innerHTML=PTS.length?PTS.map((p,i)=>`<div class="pt"><input type="checkbox" data-i="${i}" ${p.on?'checked':''} style="width:22px;height:22px;min-height:0"><span class="sw" style="background:${COLS[on.indexOf(p)%5]||'transparent'}"></span><b>${esc(p.name)}</b><span class="mut">${esc((p.saved||'').slice(0,10))}</span><button class="b" data-load="${i}">불러오기</button><button class="b" data-del="${i}">삭제</button></div>`).join(''):'<p class="mut">저장한 지점이 없습니다. 「결과」 탭에서 「지점으로 저장」을 누르세요.</p>';
+ sunChart($('svgC'),on.map((p,i)=>({v:p.horizon,c:COLS[i%5],fill:false,dash:i>0})));
+ const rows=on.map(p=>({p,A:analyze(p.horizon)}));
+ $('cmpT').innerHTML=rows.length?`<tr><th class="l">지점</th><th>직달 손실</th><th>받는 직달 kWh/m²</th><th>SVF</th><th>가려진 시간 비율</th><th>12월 가려짐</th><th>6월 가려짐</th></tr>`+rows.map(({p,A},i)=>{const mb=m=>{let u=0,b=0;A.grid[m].forEach(c=>{u+=c.u;b+=c.b});return(b/Math.max(1,u)*100).toFixed(0)+'%'};return`<tr><td class="l"><span class="sw" style="display:inline-block;width:12px;height:12px;background:${COLS[i%5]}"></span> ${esc(p.name)}</td><td>${(A.loss*100).toFixed(1)}%</td><td>${(A.got/1000).toFixed(0)}</td><td>${A.svf.toFixed(3)}</td><td>${(A.blk/Math.max(1,A.up)*100).toFixed(1)}%</td><td>${mb(11)}</td><td>${mb(5)}</td></tr>`}).join(''):'';
+}
+$('pts').addEventListener('click',e=>{const t=e.target;if(t.dataset.i!=null){PTS[+t.dataset.i].on=t.checked;store.set('points',PTS);renderCmp()}else if(t.dataset.del!=null){PTS.splice(+t.dataset.del,1);store.set('points',PTS);renderCmp()}else if(t.dataset.load!=null){fromJSON(PTS[+t.dataset.load]);show('res')}});
+const roC=new ResizeObserver(()=>{if(!$('tab-cmp').hidden)renderCmp()});roC.observe($('figC'));
+
+/* ---------- 검증 ---------- */
+function renderVer(){
+ let mA=0,mZ=0;
+ $('vSpa').innerHTML=`<tr><th class="l">일시 (KST)</th><th>고도 앱</th><th>고도 SPA</th><th>차</th><th>방위 앱</th><th>방위 SPA</th><th>차</th></tr>`+SPA.rows.map(r=>{const[y,mo,d,h,mi]=r.t;const s=sunPos(lt2ms(y,mo,d,h,mi),37.5045,126.957);const da=s.alt-r.alt,dz=dAng(s.az-r.az);mA=Math.max(mA,Math.abs(da));mZ=Math.max(mZ,Math.abs(dz));
+  return`<tr><td class="l">${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')} ${String(h).padStart(2,'0')}:${String(mi).padStart(2,'0')}</td><td>${s.alt.toFixed(3)}°</td><td>${r.alt.toFixed(3)}°</td><td>${da.toFixed(3)}</td><td>${s.az.toFixed(3)}°</td><td>${r.az.toFixed(3)}°</td><td>${dz.toFixed(3)}</td></tr>`}).join('');
+ $('vSpaSum').textContent=`표의 최대 차이: 고도 ${mA.toFixed(3)}°, 방위 ${mZ.toFixed(3)}°. ${SPA.summary}`;
+ renderKasi();
+}
+const KK=store.get('kasi',{});
+function riseSet(y,mo,d){
+ const f=t=>sunPos(lt2ms(y,mo,d,0,t),cfg.lat,cfg.lon);let rise=null,set=null,tr=0,mx=-99;
+ for(let t=0;t<1440;t+=1){const a=f(t).geo,b=f(t+1).geo;if(rise==null&&a<-0.8333&&b>=-0.8333)rise=t+(-0.8333-a)/(b-a);if(a>=-0.8333&&b<-0.8333)set=t+(-0.8333-a)/(b-a)}
+ for(let t=600;t<900;t+=0.25){const s=f(t);if(s.alt>mx){mx=s.alt;tr=t}}
+ return{rise,set,tr,mx,dec:f(tr).dec};
+}
+const hm=t=>t==null?'-':`${String(Math.floor(t/60)).padStart(2,'0')}:${String(Math.floor(t%60)).padStart(2,'0')}:${String(Math.round((t%1)*60)%60).padStart(2,'0')}`;
+function renderKasi(){
+ const v=$('vDate').value;if(!v)return;const[y,mo,d]=v.split('-').map(Number);const r=riseSet(y,mo,d);const k=KK[v]||{};
+ const pm=s=>{if(!s)return null;const p=s.split(':').map(Number);return p[0]*60+(p[1]||0)+(p[2]||0)/60};
+ const diff=(a,b,u)=>b==null||isNaN(b)?'':((a-b)*(u==='s'?60:1)).toFixed(u==='s'?0:2)+(u==='s'?'초':'°');
+ $('vKasi').innerHTML=`<tr><th class="l">항목</th><th>앱 계산</th><th>천문연 값 입력</th><th>차이</th></tr>
+ <tr><td class="l">일출</td><td>${hm(r.rise)}</td><td><input data-k="rise" value="${esc(k.rise||'')}" placeholder="07:43:00" style="width:120px"></td><td>${diff(r.rise,pm(k.rise),'s')}</td></tr>
+ <tr><td class="l">남중</td><td>${hm(r.tr)}</td><td><input data-k="tr" value="${esc(k.tr||'')}" placeholder="12:31:00" style="width:120px"></td><td>${diff(r.tr,pm(k.tr),'s')}</td></tr>
+ <tr><td class="l">일몰</td><td>${hm(r.set)}</td><td><input data-k="set" value="${esc(k.set||'')}" placeholder="17:17:00" style="width:120px"></td><td>${diff(r.set,pm(k.set),'s')}</td></tr>
+ <tr><td class="l">남중고도</td><td>${r.mx.toFixed(2)}°</td><td><input data-k="mx" value="${esc(k.mx||'')}" placeholder="29.08" style="width:120px"></td><td>${diff(r.mx,parseFloat(k.mx),'d')}</td></tr>
+ <tr><td class="l">손계산 90−위도+적위</td><td>${(90-cfg.lat+r.dec).toFixed(2)}°</td><td colspan="2" class="l mut">대기굴절 미포함 기하 고도</td></tr>`;
+}
+$('vKasi').addEventListener('change',e=>{const k=e.target.dataset.k;if(!k)return;const v=$('vDate').value;KK[v]=KK[v]||{};KK[v][k]=e.target.value.trim();store.set('kasi',KK);renderKasi()});
+$('vDate').onchange=renderKasi;
+const LBS=store.get('lb',{});$('lbVal').value=LBS.v??'';$('lbNote').value=LBS.n||'';
+function renderLb(){const v=parseFloat($('lbVal').value);const A=RES||analyze(HZ.v);const app=A.loss*100;
+ $('lbOut').textContent=isNaN(v)?`앱 값: ${app.toFixed(1)}% (현재 수평선·계산 면 기준). Ladybug 값을 넣으면 차이를 계산합니다.`:`앱 ${app.toFixed(1)}% vs Ladybug ${v.toFixed(1)}% → 차이 ${(app-v>=0?'+':'')}${(app-v).toFixed(1)}%p`+(LBS.n?` (${LBS.n})`:'')}
+for(const id of['lbVal','lbNote'])$(id).onchange=()=>{LBS.v=$('lbVal').value;LBS.n=$('lbNote').value;store.set('lb',LBS);renderLb()};
+$('bSimTest').onclick=()=>{let n=0,se=0,mx=0;for(let i=0;i<360;i++){if(HZ.v[i]==null||HZ.lb[i])continue;const e=HZ.v[i]-EX[i];n++;se+=e*e;mx=Math.max(mx,Math.abs(e))}
+ if(!n){$('vSim').textContent='스캔한 방위가 없습니다. 「가상 장면」에서 먼저 스캔하세요.';return}
+ const A=analyze(HZ.v),B=analyze(EX);
+ $('vSim').innerHTML=`비교한 방위 ${n}개 · RMSE ${Math.sqrt(se/n).toFixed(2)}° · 최대 오차 ${mx.toFixed(1)}° (건물 모서리의 계단 구간에서 크게 나옴)<br>직달 손실(현재 계산 면): 재구성 ${(A.loss*100).toFixed(1)}% vs 정답 ${(B.loss*100).toFixed(1)}% · SVF ${A.svf.toFixed(3)} vs ${B.svf.toFixed(3)}`};
+
+/* ---------- 탭 ---------- */
+function show(t){for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-selected',b.dataset.tab===t);for(const s of['scan','res','cmp','ver'])$('tab-'+s).hidden=s!==t;
+ if(t==='res')renderRes();if(t==='cmp')renderCmp();if(t==='ver'){renderVer();renderLb()}if(t==='scan')resize()}
+for(const b of document.querySelectorAll('nav button'))b.onclick=()=>show(b.dataset.tab);
+const td=new Date(Date.now()+9*3600000);$('vDate').value=td.toISOString().slice(0,10);
+syncCfg();renderRes();
+window.__sky={HZ,EX,analyze,sunPos,lt2ms,cfg,st,coverage,startSim,toggleScan};
+}
+</script>
+</body></html>
